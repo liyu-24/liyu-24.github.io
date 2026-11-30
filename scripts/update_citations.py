@@ -34,9 +34,12 @@ PAPERS = {
 
 AUTHOR_ID = "Ba-L9PYAAAAJ"
 
+# Span showing the author's total citation count next to the Google Scholar link
+TOTAL_SPAN_ID = "cite-total"
 
-def fetch_author_citations(api_key: str) -> dict[str, int]:
-    """Fetch the author profile using SerpApi and extract citations into a mapping."""
+
+def fetch_author_citations(api_key: str) -> tuple[dict[str, int], int | None]:
+    """Fetch the author profile using SerpApi; return per-paper citations and the total citation count."""
     params = {
         "engine": "google_scholar_author",
         "author_id": AUTHOR_ID,
@@ -61,11 +64,19 @@ def fetch_author_citations(api_key: str) -> dict[str, int]:
         # cited_by is a dictionary like {"value": 15, "link": "..."}
         citations = article.get("cited_by", {}).get("value", 0)
         citation_map[title] = citations
-        
-    return citation_map
+
+    # cited_by.table looks like [{"citations": {"all": 1045, ...}}, {"h_index": ...}, ...]
+    total_citations = None
+    for row in results.get("cited_by", {}).get("table", []):
+        if "citations" in row:
+            total_citations = row["citations"].get("all")
+            break
+    print(f"  [OK] Total citations: {total_citations}")
+
+    return citation_map, total_citations
 
 
-def update_html(author_citations: dict[str, int]) -> bool:
+def update_html(author_citations: dict[str, int], total_citations: int | None) -> bool:
     """
     Rewrite HTML_PATH with updated citation badges.
     Returns True if any change was made.
@@ -119,6 +130,22 @@ def update_html(author_citations: dict[str, int]) -> bool:
         changed = True
         print(f"    -> Changed #{span_id} to '{new_text}'")
 
+    total_span = soup.find("span", id=TOTAL_SPAN_ID)
+    if total_span is None:
+        print(f"  [WARN] <span id='{TOTAL_SPAN_ID}'> not found in HTML.")
+    elif total_citations is None:
+        print("  [WARN] Total citation count not found in fetched profile.")
+    else:
+        new_text = f"Citations: {total_citations}"
+        existing_a = total_span.find("a")
+        if not (existing_a and existing_a.get_text(strip=True) == new_text):
+            a_tag = soup.new_tag("a", href=f"https://scholar.google.com/citations?user={AUTHOR_ID}", target="_blank")
+            a_tag.string = new_text
+            total_span.clear()
+            total_span.append(a_tag)
+            changed = True
+            print(f"    -> Changed #{TOTAL_SPAN_ID} to '{new_text}'")
+
     if changed:
         HTML_PATH.write_text(str(soup), encoding="utf-8")
         print(f"\nSaved updated HTML to {HTML_PATH}")
@@ -136,10 +163,10 @@ def main() -> None:
 
     print("=== Updating citation counts via SerpApi ===\n")
     
-    author_citations = fetch_author_citations(api_key)
+    author_citations, total_citations = fetch_author_citations(api_key)
     
     print("\n=== Updating HTML ===\n")
-    update_html(author_citations)
+    update_html(author_citations, total_citations)
     print("\nDone.")
 
 
